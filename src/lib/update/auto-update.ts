@@ -4,7 +4,7 @@ import { appSettings } from "@/db/schema";
 import { applyPendingMigrations, getMigrationStatus } from "@/lib/migrations/service";
 import { isNodeRuntime } from "@/lib/runtime";
 import type { UpdateChannel } from "@/app/api/admin/update/types";
-import { dispatchUpdateWorkflow, getUpdateStatus } from "@/app/api/admin/update/utils";
+import { getUpdateStatus } from "@/app/api/admin/update/utils";
 
 const SETTINGS_ID = "default";
 
@@ -32,6 +32,7 @@ export async function saveAutoUpdateSettings(env: CloudflareEnv, values: { enabl
  */
 export async function runAutoUpdate(env: CloudflareEnv) {
 	if (isNodeRuntime(env)) return;
+	if ((env as Record<string, unknown>).ENABLE_AUTO_UPDATE !== "true") return;
 	const settings = await getAutoUpdateSettings(env);
 	if (!settings.enabled) return;
 
@@ -49,8 +50,9 @@ export async function runAutoUpdate(env: CloudflareEnv) {
 		if (!status.available || !target) return;
 		const [row] = await getDb(env).select({ version: appSettings.autoUpdateDispatchedVersion }).from(appSettings).where(eq(appSettings.id, SETTINGS_ID)).limit(1);
 		if (row?.version === target) return;
-		await dispatchUpdateWorkflow();
-		await getDb(env).update(appSettings).set({ autoUpdateDispatchedVersion: target }).where(eq(appSettings.id, SETTINGS_ID));
+		// Automatic unpinned upstream replacement is disabled (MF-01).
+		// Operators must manually dispatch deploy-update.yml with a pinned SHA/tag and confirm_replace=REPLACE.
+		console.warn(`Auto-update detected target ${target}, skipping automatic dispatch (manual pinned update required).`);
 	} catch (error) {
 		console.error("Auto-update dispatch failed", error);
 	}

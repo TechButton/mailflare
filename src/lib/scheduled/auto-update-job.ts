@@ -6,5 +6,11 @@ import type { ScheduledJob } from "./jobs-types";
  * update route's code, which imports Next modules the self-hosted server bundle cannot load.
  */
 export function autoUpdateJob(env: CloudflareEnv): ScheduledJob {
-	return { name: "Auto-update", run: () => runAutoUpdate(env) };
+	return {
+		name: "Auto-update",
+		run: async () => {
+			if ((env as Record<string, unknown>).ENABLE_AUTO_UPDATE !== "true") return;
+			await runAutoUpdate(env);
+		},
+	};
 }

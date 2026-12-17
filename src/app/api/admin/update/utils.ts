@@ -249,8 +249,33 @@ export async function getUpdateStatus(
   };
 }
 
-export async function dispatchUpdateWorkflow() {
+const PINNED_REF_PATTERN =
+  /^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$/;
+
+export async function dispatchUpdateWorkflow(options?: {
+  upstreamRef?: string;
+  confirm?: boolean;
+}) {
   const env = getEnv();
+
+  if ((env as Record<string, unknown>).ENABLE_SELF_UPDATE !== "true") {
+    throw new Error(
+      "Self-update dispatch is disabled (set ENABLE_SELF_UPDATE=true to allow manual pinned updates)",
+    );
+  }
+
+  const upstreamRef = options?.upstreamRef?.trim();
+  if (!upstreamRef || !PINNED_REF_PATTERN.test(upstreamRef)) {
+    throw new Error(
+      "upstreamRef must be a pinned 40-character commit SHA or release tag (e.g. v1.2.3)",
+    );
+  }
+
+  if (options?.confirm !== true) {
+    throw new Error(
+      "confirm must be true to dispatch the repository-replacing update workflow",
+    );
+  }
 
   const config = getDispatchConfig(env);
   const repository = config.repository;
@@ -263,7 +288,13 @@ export async function dispatchUpdateWorkflow() {
       `/repos/${repository}/actions/workflows/${UPDATE_WORKFLOW}/dispatches`,
       {
         method: "POST",
-        body: JSON.stringify({ ref }),
+        body: JSON.stringify({
+          ref,
+          inputs: {
+            upstream_ref: upstreamRef,
+            confirm_replace: "REPLACE",
+          },
+        }),
       },
     );
 

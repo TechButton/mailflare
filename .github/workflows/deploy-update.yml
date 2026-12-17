@@ -2,6 +2,15 @@ name: Dashboard Update
 
 on:
   workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Pinned upstream commit SHA (40-hex) or release tag (e.g. v1.2.3). Branches are rejected."
+        required: true
+        type: string
+      confirm_replace:
+        description: "Type REPLACE to confirm overwriting the entire repository tree with the pinned upstream ref."
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -11,8 +20,31 @@ jobs:
     runs-on: ubuntu-latest
     env:
       UPDATE_SOURCE_REPOSITORY: ${{ vars.UPDATE_SOURCE_REPOSITORY || 'hieunc229/mailflare' }}
+      ENABLE_UPDATE_WORKFLOW: ${{ vars.MAILFLARE_ENABLE_UPDATE_WORKFLOW || 'false' }}
 
     steps:
+      - name: Validate opt-in, confirmation, and pinned upstream ref
+        env:
+          INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
+          INPUT_CONFIRM_REPLACE: ${{ inputs.confirm_replace }}
+        run: |
+          set -euo pipefail
+          if [ "${ENABLE_UPDATE_WORKFLOW}" != "true" ]; then
+            echo "::error::Self-update workflow is disabled by default. Set Actions variable MAILFLARE_ENABLE_UPDATE_WORKFLOW=true to allow manual pinned updates."
+            exit 1
+          fi
+          if [ "${INPUT_CONFIRM_REPLACE}" != "REPLACE" ]; then
+            echo "::error::Manual confirmation failed. Set confirm_replace input to 'REPLACE' to proceed."
+            exit 1
+          fi
+          if ! [[ "${UPDATE_SOURCE_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid UPDATE_SOURCE_REPOSITORY format."
+            exit 1
+          fi
+          if ! [[ "${INPUT_UPSTREAM_REF}" =~ ^([0-9a-fA-F]{40}|v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+            echo "::error::upstream_ref must be a full 40-character commit SHA or a release tag (e.g. v1.2.3). Unpinned branches are rejected."
+            exit 1
+          fi
       - name: Check update token
         env:
           UPDATE_TOKEN: ${{ secrets.MAILFLARE_UPDATE_TOKEN }}
@@ -28,7 +60,9 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.MAILFLARE_UPDATE_TOKEN }}
 
-      - name: Replace repository with upstream source
+      - name: Replace repository with pinned upstream source
+        env:
+          INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
         run: |
           set -euo pipefail
           git config user.name "mailflare-update"
@@ -40,24 +74,27 @@ jobs:
           else
             git remote add upstream "${upstream_url}"
           fi
-          git fetch --no-tags upstream
+          git fetch --no-tags upstream "${INPUT_UPSTREAM_REF}"
+          target_commit="$(git rev-parse --verify "FETCH_HEAD^{commit}")"
+          echo "Replacing ${GITHUB_REF_NAME} with pinned ref ${INPUT_UPSTREAM_REF} (${target_commit})."
 
-          upstream_branch="$(git remote show upstream | sed -n 's/.*HEAD branch: //p')"
-          if [ -z "${upstream_branch}" ]; then
-            echo "::error::Could not resolve the default branch of ${UPDATE_SOURCE_REPOSITORY}."
-            exit 1
-          fi
-          upstream_ref="upstream/${upstream_branch}"
-          echo "Replacing ${GITHUB_REF_NAME} with ${upstream_ref}."
+          {
+            echo "### Mailflare Upstream Update Summary"
+            echo "- Source: \`${UPDATE_SOURCE_REPOSITORY}@${INPUT_UPSTREAM_REF}\`"
+            echo "- Commit: \`${target_commit}\`"
+            echo '```'
+            git diff --stat HEAD "${target_commit}" || true
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
 
           # Keep the installation repository's commit history while replacing
-          # its complete tracked tree with the current upstream tree.
-          git read-tree --reset -u "${upstream_ref}"
+          # its complete tracked tree with the pinned upstream commit.
+          git read-tree --reset -u "${target_commit}"
           if git diff --cached --quiet; then
             echo "Repository is already up to date."
             exit 0
           fi
-          git commit -m "Update Mailflare from ${UPDATE_SOURCE_REPOSITORY}@${upstream_branch}"
+          git commit -m "Update Mailflare from ${UPDATE_SOURCE_REPOSITORY}@${INPUT_UPSTREAM_REF} (${target_commit:0:12})"
 
       - name: Push update
         run: |

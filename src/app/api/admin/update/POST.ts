@@ -18,12 +18,20 @@ export async function POST(request: Request) {
 		// 	return NextResponse.json({ error: "Mailflare is already up to date", ...status }, { status: 409 });
 		// }
 
-		const dispatch = await dispatchUpdateWorkflow();
+		const body = (await request.json().catch(() => null)) as { upstreamRef?: unknown; confirm?: unknown } | null;
+		const upstreamRef = typeof body?.upstreamRef === "string" ? body.upstreamRef : undefined;
+		const confirm = body?.confirm === true;
+
+		const dispatch = await dispatchUpdateWorkflow({ upstreamRef, confirm });
 
 		return NextResponse.json({ ok: true, ...dispatch }, { status: 202 });
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "Could not trigger the update workflow";
-		const status = message.includes("must be configured") ? 503 : 502;
+		const status = message.includes("must be configured") || message.includes("is disabled")
+			? 503
+			: message.includes("upstreamRef") || message.includes("confirm")
+				? 400
+				: 502;
 		return NextResponse.json({ error: message }, { status });
 	}
 }
